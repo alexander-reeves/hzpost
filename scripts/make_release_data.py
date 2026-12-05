@@ -33,23 +33,12 @@ N_LOW, N_HIGH, Z_BREAK = 30, 4, 2.5
 
 # name: (description, GP chain, direct CPL chain, replay key for the L >= 40 weights or None)
 RELEASE = {
-    "cmb_desi": ("CMB + DESI DR2 BAO",
-                 "gp_real/gp_mini6_real_bao_se_ig0p15_2p5_mb4sb0p05_idx0.npy",
-                 "direct_cpl/cpl_direct_real_bao_ltmplanck_rsdfix_idx0.npy", None),
     "baseline": ("CMB + DESI DR2 BAO + 3x2pt + RSD",
                  "gp_real/gp_mini6_real_bao_5x2pt_rsd_se_ig0p15_2p5_mb4sb0p05_idx0.npy",
                  "direct_cpl/cpl_direct_real_bao_5x2pt_rsd_ltmplanck_rsdfix_idx0.npy", "bao_5x2pt_rsd_L40"),
     "baseline_pantheonplus": ("CMB + DESI DR2 BAO + 3x2pt + RSD + Pantheon+",
                               "gp_real/gp_mini6_real_bao_5x2pt_rsd_sn_se_ig0p15_2p5_mb4sb0p05_idx0.npy",
                               "direct_cpl/cpl_direct_real_bao_5x2pt_sn_rsd_ltmplanck_idx0.npy", "bao_5x2pt_rsd_sn_L40"),
-    "baseline_desdovekie": ("CMB + DESI DR2 BAO + 3x2pt + RSD + DES-Dovekie",
-                            "gp_real/gp_mini6_real_bao_5x2pt_rsd_dovekie_se_ig0p15_2p5_mb4sb0p05_idx0.npy",
-                            "direct_cpl/cpl_direct_real_bao_5x2pt_rsd_dovekie_ltmplanck_rsdfix_idx0.npy",
-                            "bao_5x2pt_rsd_dovekie_L40"),
-    "baseline_union31": ("CMB + DESI DR2 BAO + 3x2pt + RSD + Union3.1",
-                         "gp_real/gp_mini6_real_bao_5x2pt_rsd_union31_se_ig0p15_2p5_mb4sb0p05_idx0.npy",
-                         "direct_cpl/cpl_direct_real_bao_5x2pt_rsd_union31_ltmplanck_rsdfix_idx0.npy",
-                         "bao_5x2pt_rsd_union31_L40"),
     "mock_cpl": ("Noiseless CPL mock (w0 = -0.4, wa = -1.6) of CMB + DESI DR2 BAO + 3x2pt + RSD + Pantheon+",
                  "mocks/gp_mini6_mock_bao_5x2pt_sn_rsd_se_ig0p15_2p5_mb4sb0p05_mockcov_idx0.npy",
                  "mocks/cpl_direct_mock_bao_5x2pt_rsd_sn_ltmplanck_mockcov_idx0.npy", None),
