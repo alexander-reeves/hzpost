@@ -10,6 +10,11 @@ and p(theta) is uniform. The likelihood of any model that predicts A and theta i
     ln L = ln q(A, theta) - ln pbar_GP(A) + const,
 
 with q a density estimate of the posterior (density.py) and pbar_GP the GP prior (gp_prior.py).
+
+In the free-growth posterior the growth history is a second GP, A_D,i = ln[D(z_i) / D_fid(z_i)] at 34 nodes up to
+z = 20. Only the shape D(z)/D(0) enters the likelihood, so its constant offset is removed: the released growth
+variables are x_D = T A_D with T = (I - 1 1^T / 34) without its last row, and the model needs D(z) only up to a
+normalisation.
 """
 import os
 
@@ -37,22 +42,43 @@ class Posterior:
         self.gp_prior = GPPrior(self.z_nodes, d["gp_sigma"], d["gp_ell_high"], int(d["gp_mean_basis_n"]),
                                 d["gp_mean_basis_sigma"], d["gp_ell_prior_alpha"], d["gp_ell_prior_rate"],
                                 z_min=d["gp_z_min"], z_break=d["gp_z_break"], taper_k=d["gp_taper_k"])
+        self.free_growth = "A_D" in d.files
+        if self.free_growth:
+            self.z_nodes_D, self.D_fid, self.A_D = d["z_nodes_D"], d["D_fid"], d["A_D"].astype(float)
+            n = len(self.z_nodes_D)
+            self.growth_transform = (np.eye(n) - 1.0 / n)[:-1]
+            self.gp_prior_D = GPPrior(self.z_nodes_D, d["gp_sigma"], d["gp_ell_high"], int(d["gp_mean_basis_n"]),
+                                      d["gp_mean_basis_sigma"], d["gp_ell_prior_alpha"], d["gp_ell_prior_rate"],
+                                      z_min=d["gp_z_min"], z_break=d["gp_z_break"], taper_k=d["gp_taper_k"],
+                                      transform=self.growth_transform)
         self.density = Density.load(f"{DATA}/flows/{name}") if load_density else None
 
     @property
     def samples(self):
-        """Posterior samples x = (A_1..A_30, theta), shape (n, 35)."""
+        """Posterior samples x = (A_1..A_30, theta), or (A_1..A_30, x_D, theta) with free growth."""
+        if self.free_growth:
+            return np.hstack([self.A, self.A_D @ self.growth_transform.T, self.theta])
         return np.hstack([self.A, self.theta])
 
-    def log_likelihood(self, H_nodes, theta):
+    def log_likelihood(self, H_nodes, theta, D_nodes=None):
         """ln L of a model that predicts H (km/s/Mpc) at the node redshifts and the early-Universe parameters.
 
-        H_nodes has shape (..., 30) and theta (..., 5), in the order of self.theta_names. Outside the priors of the
+        H_nodes has shape (..., 30) and theta (..., 5), in the order of self.theta_names. For the free-growth posterior,
+        D_nodes is the growth factor at the 34 redshifts self.z_nodes_D, in any normalisation. Outside the priors of the
         reconstruction on theta the likelihood is zero.
         """
         A = np.log(np.asarray(H_nodes, float) / self.H_fid)
         theta = np.asarray(theta, float)
-        lnL = self.density.log_prob(np.concatenate([A, theta], axis=-1).reshape(-1, A.shape[-1] + theta.shape[-1]))
-        lnL = lnL.reshape(A.shape[:-1]) - self.gp_prior.log_prob(A)
+        lnL = -self.gp_prior.log_prob(A)
+        parts = [A]
+        if self.free_growth:
+            if D_nodes is None:
+                raise ValueError(f"{self.name} is a free-growth posterior: pass D_nodes at self.z_nodes_D")
+            x_D = np.log(np.asarray(D_nodes, float) / self.D_fid) @ self.growth_transform.T
+            lnL = lnL - self.gp_prior_D.log_prob(x_D)
+            parts.append(x_D)
+        parts.append(theta)
+        x = np.concatenate(parts, axis=-1)
+        lnL = lnL + self.density.log_prob(x.reshape(-1, x.shape[-1])).reshape(x.shape[:-1])
         inside = np.all((theta >= self.theta_lo) & (theta <= self.theta_hi), axis=-1)
         return np.where(inside, lnL, -np.inf)

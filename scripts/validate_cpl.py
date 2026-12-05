@@ -1,5 +1,8 @@
 """Project every released posterior onto CPL and compare with the direct CPL fit to the same data.
 
+For the free-growth posterior the CPL model predicts the growth factor too, from general relativity, so the projection
+is compared with the same direct CPL fit as the baseline.
+
     python scripts/validate_cpl.py              # all posteriors, writes data/validation/<name>.json
     python scripts/validate_cpl.py baseline     # one
     python scripts/validate_cpl.py --table      # the table of the README
@@ -13,6 +16,7 @@ import time
 
 import emcee
 import numpy as np
+from scipy.stats import norm
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hzpost import Posterior, available, background                  # noqa: E402
@@ -27,9 +31,10 @@ def log_posterior(p, post):
     w0, wa, h = p[:, 0:1], p[:, 1:2], p[:, 2:3]
     theta = p[:, 3:]
     z = post.z_nodes[None, :]
-    H = background.hubble(z, h, theta[:, 0:1], theta[:, 1:2], background.cpl_density(z, w0, wa))
+    hubble = lambda zz: background.hubble(zz, h, theta[:, 0:1], theta[:, 1:2], background.cpl_density(zz, w0, wa))
+    D = background.growth(post.z_nodes_D, hubble, theta[:, 0:1], theta[:, 1:2]) if post.free_growth else None
     inside = np.all((p[:, :3] > LO) & (p[:, :3] < HI), axis=1)
-    return np.where(inside, post.log_likelihood(H, theta), -np.inf)
+    return np.where(inside, post.log_likelihood(hubble(z), theta, D), -np.inf)
 
 
 def weighted_quantiles(x, w, q):
@@ -48,14 +53,19 @@ def summary(w0, wa, w=None, z_p=None):
     mean = np.array([np.average(w0, weights=w), np.average(wa, weights=w)])
     d = mean - np.array([-1.0, 0.0])
     out = {k: list(weighted_quantiles(v, w, [0.16, 0.5, 0.84])) for k, v in (("w0", w0), ("wa", wa), ("wp", wp))}
-    out.update(z_p=float(1.0 / a_p - 1.0), mean=list(mean), cov=C.tolist(),
-               lcdm_mahalanobis=float(np.sqrt(d @ np.linalg.solve(C, d))))
+    maha = float(np.sqrt(d @ np.linalg.solve(C, d)))
+    out.update(z_p=float(1.0 / a_p - 1.0), mean=list(mean), cov=C.tolist(), lcdm_mahalanobis=maha,
+               lcdm_sigma=float(norm.isf(np.exp(-0.5 * maha ** 2) / 2)),       # Gaussian-equivalent for two parameters
+               wp_mean=float(np.average(wp, weights=w)), wp_std=float(np.sqrt(np.cov(wp, aweights=w))))
     return out
 
 
 def direct_summary(name, z_p):
     c = np.load(f"{DATA}/direct_cpl/{name}.npz")
-    return summary(c["w0"].astype(float), c["wa"].astype(float), c["weights"].astype(float), z_p=z_p)
+    w = c["weights"].astype(float)
+    out = summary(c["w0"].astype(float), c["wa"].astype(float), w, z_p=z_p)
+    out["omega_cdm"] = list(weighted_quantiles(c["omega_cdm"].astype(float), w, [0.16, 0.5, 0.84]))
+    return out
 
 
 def run(name, n_walkers=32, n_steps=30000, seed=0):
@@ -64,6 +74,7 @@ def run(name, n_walkers=32, n_steps=30000, seed=0):
     start = np.r_[-0.9, -0.3, 0.67, np.average(post.theta, axis=0, weights=post.weights)]
     p0 = start + 1e-3 * rng.standard_normal((n_walkers, 8)) * np.r_[1, 1, 1, post.theta.std(0)] * 10
     sampler = emcee.EnsembleSampler(n_walkers, 8, log_posterior, args=(post,), vectorize=True)
+    sampler.random_state = np.random.RandomState(seed).get_state()
     t0 = time.time()
     sampler.run_mcmc(p0, n_steps, progress=False)
     tau = sampler.get_autocorr_time(quiet=True)
@@ -71,7 +82,10 @@ def run(name, n_walkers=32, n_steps=30000, seed=0):
     proj = summary(chain[:, 0], chain[:, 1])
     direct = direct_summary(name, proj["z_p"])
     res = dict(label=post.label, projection=proj, direct=direct, tau_max=float(np.max(tau)), n_samples=len(chain),
-               seconds=time.time() - t0, omega_cdm=[float(chain[:, 3].mean()), float(chain[:, 3].std())])
+               seconds=time.time() - t0,
+               params={k: list(np.percentile(chain[:, i], [16, 50, 84])) for i, k in enumerate(NAMES)},
+               mean={k: float(chain[:, i].mean()) for i, k in enumerate(NAMES)},
+               std={k: float(chain[:, i].std()) for i, k in enumerate(NAMES)})
     if post.truth:
         zp = proj["z_p"]
         res["truth"] = dict(post.truth, wp=post.truth["w0"] + zp / (1 + zp) * post.truth["wa"])
@@ -93,7 +107,8 @@ def table(results):
 if __name__ == "__main__":
     os.makedirs(f"{DATA}/validation", exist_ok=True)
     if sys.argv[1:] == ["--table"]:
-        order = ["baseline", "baseline_pantheonplus", "baseline_desdovekie", "baseline_union31", "cmb_desi", "mock_cpl"]
+        order = ["baseline", "baseline_pantheonplus", "baseline_desdovekie", "baseline_union31", "cmb_desi", "baseline_free_growth",
+                 "mock_cpl"]
         res = {n: json.load(open(f"{DATA}/validation/{n}.json")) for n in order if os.path.exists(f"{DATA}/validation/{n}.json")}
         for n, r in res.items():
             r["direct"] = direct_summary(n, r["projection"]["z_p"])

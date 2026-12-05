@@ -54,6 +54,13 @@ RELEASE = {
                  "mocks/gp_mini6_mock_bao_5x2pt_sn_rsd_se_ig0p15_2p5_mb4sb0p05_mockcov_idx0.npy",
                  "mocks/cpl_direct_mock_bao_5x2pt_rsd_sn_ltmplanck_mockcov_idx0.npy", None),
 }
+# free growth: the growth history is a second GP instead of the GR prediction from H(z)
+FREE_GROWTH = {
+    "baseline_free_growth": ("CMB + DESI DR2 BAO + 3x2pt + RSD, growth free",
+                             "gp_free_growth/gp_mini6_real_bao_5x2pt_rsd_freed_se_ig0p15_2p5_mb4sb0p05_idx0.npy",
+                             "direct_cpl/cpl_direct_real_bao_5x2pt_rsd_ltmplanck_rsdfix_idx0.npy",
+                             "bao_5x2pt_rsd_freed_L40_gp", "bao_5x2pt_rsd_L40_cpl"),
+}
 MOCK_TRUTH = dict(w0=-0.40, wa=-1.60, h=0.67, omega_cdm=0.12, omega_b=0.02, ln10As=3.044, n_s=0.99, tau=0.055)
 
 
@@ -65,9 +72,8 @@ def lensing_weights(chain_path, key):
     """exp[ln L_3x2pt(L >= 40) - ln L_3x2pt(L >= 8)] at every sample of the chain (normalised to mean 1)."""
     if key is None:
         return None
-    ref = np.load(f"{REPLAY}/replay_{key}_idx0.npy", allow_pickle=True).item()
-    assert os.path.realpath(str(ref["chain"])) == os.path.realpath(chain_path), (ref["chain"], chain_path)
     new = np.load(f"{REPLAY}/replay_{key}_all_idx0.npy", allow_pickle=True).item()
+    assert os.path.realpath(str(new["chain"])) == os.path.realpath(chain_path), (new["chain"], chain_path)
     ch = np.load(chain_path, allow_pickle=True).item()
     old = {k: np.asarray(ch[f"lkl_{k}_value"], float) for k in ("planck", "bao", "lss", "rsd", "sn")}
     lss = np.asarray(new["lkl_lss_value"], float)
@@ -120,6 +126,55 @@ def main():
         np.savez_compressed(f"{OUT}/direct_cpl/{name}.npz", label=label, weights=wc[keep].astype(np.float32),
                             **{k: v[keep].astype(np.float32) for k, v in cols.items()})
         print(f"{'':24s} direct CPL: {len(wc[keep])} samples <- {cpl_file}")
+    free_growth(nodes, z_nodes, H_fid)
+
+
+def growth_fiducial(ch, z_out):
+    """D_fid(z) / D_fid(0) of the analysis (CLASS, fiducial LCDM) at z_out, from the chain's own D_z / exp(A_z_D)."""
+    from scipy.interpolate import CubicSpline
+    sys.path.insert(0, f"{MI}/scripts")
+    from gp_chain_notebook_utils import z_grids_for_chain
+    z = z_grids_for_chain(ch)["z_array"]
+    D = np.asarray(ch["D_z"][0], float) / np.exp(np.asarray(ch["A_z_D"][0], float))
+    assert np.allclose(np.asarray(ch["D_z"][-1], float) / np.exp(np.asarray(ch["A_z_D"][-1], float)), D, rtol=1e-12)
+    return CubicSpline(np.log1p(z), D)(np.log1p(z_out))
+
+
+def free_growth(nodes, z_nodes, H_fid):
+    for name, (label, gp_file, cpl_file, key, cpl_key) in FREE_GROWTH.items():
+        path = f"{CHAINS}/{gp_file}"
+        ch = np.load(path, allow_pickle=True).item()
+        A = np.asarray(ch["A_nodes_H"], float)[:, :N_LOW]
+        A_D = np.asarray(ch["A_nodes_D"], float)                     # all 34 nodes: D(20)/D(0) sets the amplitude
+        theta = np.column_stack([np.asarray(ch[k], float) for k in THETA])
+        w = lensing_weights(path, key)
+        for k in ("gp_sigma_D", "gp_ell_D_high"):
+            assert first(ch, k) == first(ch, k.replace("_D", "_H"))  # same GP settings as the expansion history
+        z_D = nodes["z_gp"]
+        np.savez_compressed(
+            f"{OUT}/posteriors/{name}.npz", label=label, A=A.astype(np.float32), A_D=A_D.astype(np.float32),
+            theta=theta.astype(np.float32), weights=w.astype(np.float32), z_nodes=z_nodes, H_fid=H_fid,
+            z_nodes_D=z_D, D_fid=growth_fiducial(ch, z_D), theta_names=np.array(THETA),
+            theta_lo=np.array([THETA_PRIOR[k][0] for k in THETA]), theta_hi=np.array([THETA_PRIOR[k][1] for k in THETA]),
+            **gp_settings(ch))
+        ess = w.sum() ** 2 / (w ** 2).sum() / len(w)
+        print(f"{name:24s} {len(A):6d} samples  effective fraction {ess:.3f}  <- {gp_file}")
+        c = np.load(f"{CHAINS}/{cpl_file}", allow_pickle=True).item()
+        wc = lensing_weights(f"{CHAINS}/{cpl_file}", cpl_key)
+        cols = {k: np.asarray(c[k], float) for k in ("w0", "wa", "h", "omega_cdm", "omega_b")}
+        keep = slice(None, None, max(1, len(wc) // 20000))
+        np.savez_compressed(f"{OUT}/direct_cpl/{name}.npz", label=label + " (direct CPL fit with GR growth)",
+                            weights=wc[keep].astype(np.float32), **{k: v[keep].astype(np.float32) for k, v in cols.items()})
+
+
+def gp_settings(ch):
+    assert first(ch, "gp_kernel_code") == 1 and first(ch, "gp_ell_low_prior_kind") == 1
+    assert first(ch, "gp_mean_basis_bounded") == 0
+    return dict(gp_kernel="squared exponential (Gibbs)", gp_sigma=first(ch, "gp_sigma_H"),
+                gp_ell_high=first(ch, "gp_ell_H_high"), gp_mean_basis_n=int(first(ch, "gp_mean_basis")),
+                gp_mean_basis_sigma=first(ch, "gp_mean_basis_sigma"),
+                gp_ell_prior_alpha=first(ch, "gp_ell_low_prior_p1"), gp_ell_prior_rate=first(ch, "gp_ell_low_prior_p2"),
+                gp_z_min=0.01, gp_z_break=Z_BREAK, gp_taper_k=4.0)
 
 
 if __name__ == "__main__":
