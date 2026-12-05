@@ -68,8 +68,8 @@ def direct_summary(name, z_p):
     return out
 
 
-def run(name, n_walkers=32, n_steps=30000, seed=0):
-    post = Posterior(name)
+def run(name, n_walkers=32, n_steps=30000, seed=0, low_z_only=False):
+    post = Posterior(name, low_z_only=low_z_only)
     rng = np.random.default_rng(seed)
     start = np.r_[-0.9, -0.3, 0.67, np.average(post.theta, axis=0, weights=post.weights)]
     p0 = start + 1e-3 * rng.standard_normal((n_walkers, 8)) * np.r_[1, 1, 1, post.theta.std(0)] * 10
@@ -95,12 +95,13 @@ def run(name, n_walkers=32, n_steps=30000, seed=0):
 def table(results):
     """Markdown table of the projection against the direct fit (and the injected values for the mock)."""
     f = lambda q: f"${q[1]:+.3f}^{{+{q[2] - q[1]:.3f}}}_{{-{q[1] - q[0]:.3f}}}$"
-    rows = ["| posterior | | projection | direct CPL fit | injected |", "|---|---|---|---|---|"]
+    rows = ["| posterior | | projection | projection, $z < 2.5$ only | direct CPL fit | injected |", "|---|---|---|---|---|---|"]
     for name, r in results.items():
         for k in ("w0", "wa", "wp"):
             t = f"{r['truth'][k]:+.2f}" if "truth" in r and k in r["truth"] else ""
             label = {"w0": "$w_0$", "wa": "$w_a$", "wp": f"$w_p$ ($z_p$ = {r['projection']['z_p']:.2f})"}[k]
-            rows.append(f"| {'`' + name + '`' if k == 'w0' else ''} | {label} | {f(r['projection'][k])} | {f(r['direct'][k])} | {t} |")
+            low = f(r["lowz"][k]) if "lowz" in r and k != "wp" else ""  # w_p of the low-z run is at its own pivot
+            rows.append(f"| {'`' + name + '`' if k == 'w0' else ''} | {label} | {f(r['projection'][k])} | {low} | {f(r['direct'][k])} | {t} |")
     return "\n".join(rows)
 
 
@@ -112,12 +113,15 @@ if __name__ == "__main__":
         res = {n: json.load(open(f"{DATA}/validation/{n}.json")) for n in order if os.path.exists(f"{DATA}/validation/{n}.json")}
         for n, r in res.items():
             r["direct"] = direct_summary(n, r["projection"]["z_p"])
+            if os.path.exists(f"{DATA}/validation/{n}_lowz.json"):
+                r["lowz"] = json.load(open(f"{DATA}/validation/{n}_lowz.json"))["projection"]
         print(table(res))
         sys.exit()
-    for name in sys.argv[1:] or available():
-        r = run(name)
+    low_z = "--low-z" in sys.argv
+    for name in [a for a in sys.argv[1:] if a != "--low-z"] or available():
+        r = run(name, low_z_only=low_z)
         s = lambda d, k: f"{d[k][1]:+.3f} +{d[k][2] - d[k][1]:.3f} -{d[k][1] - d[k][0]:.3f}"
         print(f"{name} ({r['seconds']:.0f} s, tau {r['tau_max']:.0f}, {r['n_samples']} samples)")
         for k in ("w0", "wa", "wp"):
             print(f"   {k:3s} projection {s(r['projection'], k)}   direct {s(r['direct'], k)}")
-        json.dump(r, open(f"{DATA}/validation/{name}.json", "w"), indent=1)
+        json.dump(r, open(f"{DATA}/validation/{name}{'_lowz' if low_z else ''}.json", "w"), indent=1)

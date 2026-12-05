@@ -3,8 +3,8 @@
 This script documents how the files in data/ were made. It reads the private chains of the analysis and therefore
 only runs on the cluster where they live; users of the repository do not need it.
 
-For every data combination it stores, per posterior sample, the 30 node amplitudes A_i = ln[H(z_i)/H_fid(z_i)] below
-z = 2.5 and the five early-Universe parameters, together with the node redshifts, H_fid at the nodes and the settings
+For every data combination it stores, per posterior sample, the 34 node amplitudes A_i = ln[H(z_i)/H_fid(z_i)] up to
+z = 20 (30 below z_break = 2.5 and 4 above) and the five early-Universe parameters, together with the node redshifts, H_fid at the nodes and the settings
 of the GP prior. The chains with 3x2pt were sampled with ACT DR6 lensing bandpowers 8 <= L <= 339; the paper uses
 40 <= L <= 339. Their samples carry importance weights exp[ln L_3x2pt(L >= 40) - ln L_3x2pt(L >= 8)], evaluated at
 every sample by paper_plots/tables/gof_replay.py of the analysis repository. The direct CPL fits are stored the same way.
@@ -89,8 +89,8 @@ def lensing_weights(chain_path, key):
 
 def main():
     nodes = gp_nodes(n_low=N_LOW, n_high=N_HIGH, z_break=Z_BREAK)
-    z_nodes = nodes["z_gp"][:N_LOW]
-    assert z_nodes.max() < Z_BREAK
+    z_nodes = nodes["z_gp"]                                         # all 34 nodes, up to z = 20
+    assert len(z_nodes) == N_LOW + N_HIGH and np.sum(z_nodes < Z_BREAK) == N_LOW and np.isclose(z_nodes.max(), 20.0)
     H_fid = NUM.C_KMS * NUM.H_cpl_1overMpc(z_nodes, H_FID["omega_cdm"], H_FID["omega_b"], H_FID["h"])
 
     os.makedirs(f"{OUT}/posteriors", exist_ok=True)
@@ -98,7 +98,8 @@ def main():
     for name, (label, gp_file, cpl_file, key) in RELEASE.items():
         path = f"{CHAINS}/{gp_file}"
         ch = np.load(path, allow_pickle=True).item()
-        A = np.asarray(ch["A_nodes_H"], float)[:, :N_LOW]
+        A = np.asarray(ch["A_nodes_H"], float)
+        assert A.shape[1] == len(z_nodes)
         theta = np.column_stack([np.asarray(ch[k], float) for k in THETA])
         w = lensing_weights(path, key and f"{key}_gp")
         w = np.ones(len(A)) if w is None else w
@@ -144,7 +145,8 @@ def free_growth(nodes, z_nodes, H_fid):
     for name, (label, gp_file, cpl_file, key, cpl_key) in FREE_GROWTH.items():
         path = f"{CHAINS}/{gp_file}"
         ch = np.load(path, allow_pickle=True).item()
-        A = np.asarray(ch["A_nodes_H"], float)[:, :N_LOW]
+        A = np.asarray(ch["A_nodes_H"], float)
+        assert A.shape[1] == len(z_nodes)
         A_D = np.asarray(ch["A_nodes_D"], float)                     # all 34 nodes: D(20)/D(0) sets the amplitude
         theta = np.column_stack([np.asarray(ch[k], float) for k in THETA])
         w = lensing_weights(path, key)

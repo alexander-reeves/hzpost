@@ -5,6 +5,7 @@ a GPU and longer on a CPU.
 
     python scripts/train_flows.py                 # all posteriors
     python scripts/train_flows.py baseline        # one
+    python scripts/train_flows.py --low-z         # the variants on the 30 nodes below z = 2.5 (data/flows_lowz)
 """
 import os
 import sys
@@ -15,10 +16,12 @@ from hzpost import Posterior, available                     # noqa: E402
 from hzpost.density import Density                          # noqa: E402
 from hzpost.posterior import DATA                           # noqa: E402
 
-for name in sys.argv[1:] or available():
-    post = Posterior(name, load_density=False)
+low_z = "--low-z" in sys.argv
+names = [a for a in sys.argv[1:] if a != "--low-z"]
+for name in names or available():
+    post = Posterior(name, load_density=False, low_z_only=low_z)
     t0 = time.time()
     print(f"{name}: {post.label}, {len(post.A)} samples")
     density = Density.fit(post.samples, post.weights)
-    density.save(f"{DATA}/flows/{name}")
+    density.save(f"{DATA}/{'flows_lowz' if low_z else 'flows'}/{name}")
     print(f"{name}: {density.k} of {post.samples.shape[1]} components in the flows, {time.time() - t0:.0f} s")

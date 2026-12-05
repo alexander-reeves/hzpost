@@ -1,0 +1,9 @@
+{
+ "k": 15,
+ "clip": 14.930720490604637,
+ "n_flows": 5,
+ "knots": 8,
+ "flow_layers": 5,
+ "nn_width": 64,
+ "nn_depth": 2
+}
